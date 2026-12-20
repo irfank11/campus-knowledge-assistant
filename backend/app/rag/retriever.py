@@ -24,8 +24,10 @@ original dense similarity score - re-ranking only changes ORDER, never
 what counts as "relevant enough to trust".
 """
 import logging
+import math
 import re
-
+from collections import Counter
+from app.rag.llm_utils import content_to_text
 from app.core.config import settings
 from app.services.vector_service import VectorStoreService
 
@@ -64,6 +66,48 @@ def _keywords(text: str) -> set[str]:
     return {w for w in words if w not in _STOPWORDS and len(w) > 1}
 
 
+class BM25Scorer:
+    """
+    BM25 (Best Matching 25) implementation for exact keyword ranking.
+    Provides term frequency saturation (k1=1.5) and document length normalization (b=0.75).
+    """
+
+    def __init__(self, corpus_texts: list[str], k1: float = 1.5, b: float = 0.75):
+        self.k1 = k1
+        self.b = b
+        self.corpus_size = len(corpus_texts)
+        self.doc_lengths = []
+        self.doc_term_freqs = []
+        self.doc_freqs = Counter()
+
+        for text in corpus_texts:
+            tokens = [w for w in re.findall(r"[a-zA-Z0-9]+", text.lower()) if w not in _STOPWORDS and len(w) > 1]
+            self.doc_lengths.append(len(tokens))
+            tf = Counter(tokens)
+            self.doc_term_freqs.append(tf)
+            for token in tf.keys():
+                self.doc_freqs[token] += 1
+
+        self.avg_doc_len = sum(self.doc_lengths) / max(self.corpus_size, 1)
+
+    def score(self, query_tokens: list[str], doc_idx: int) -> float:
+        score = 0.0
+        doc_len = self.doc_lengths[doc_idx]
+        tf_dict = self.doc_term_freqs[doc_idx]
+
+        for token in query_tokens:
+            if token not in tf_dict:
+                continue
+            f = tf_dict[token]
+            df = self.doc_freqs.get(token, 0)
+            idf = math.log(1.0 + (self.corpus_size - df + 0.5) / (df + 0.5))
+            numerator = f * (self.k1 + 1.0)
+            denominator = f + self.k1 * (1.0 - self.b + self.b * (doc_len / max(self.avg_doc_len, 1.0)))
+            score += idf * (numerator / max(denominator, 1e-6))
+
+        return score
+
+
 def rewrite_query(llm, question: str, history: list[dict]) -> str:
     """
     Uses the LLM to turn the question into a better search query - both for
@@ -83,28 +127,53 @@ def rewrite_query(llm, question: str, history: list[dict]) -> str:
 
     try:
         response = llm.invoke(QUERY_REWRITE_PROMPT.format(history=history_text, question=question))
-        rewritten = response.content.strip().strip('"')
+        rewritten = content_to_text(response.content).strip().strip('"')
         return rewritten if rewritten else question
     except Exception:
         logger.warning("Query rewrite failed, falling back to raw question", exc_info=True)
         return question
 
 
-def _hybrid_rerank(matches: list[dict], question: str) -> list[dict]:
-    """Boost candidates that share keywords with the question, then re-sort.
-    Combined score is only used for ORDERING candidates before the top_k cut -
-    the original dense `score` is preserved untouched for the relevance
-    threshold check in rag_service."""
-    q_words = _keywords(question)
+def _hybrid_rerank(matches: list[dict], question: str, alpha: float = 0.65) -> list[dict]:
+    """
+    Performs true Hybrid Search combining dense vector similarity scores
+    with BM25 keyword matching via Reciprocal Rank Fusion (RRF) and weighted hybrid scoring.
+
+    Combined score re-orders the candidate pool prior to top_k selection,
+    giving candidates with exact keyword hits (course codes, numbers, specific phrases)
+    the necessary boost while preserving semantic similarity.
+    """
+    if not matches:
+        return matches
+
+    q_words = [w for w in re.findall(r"[a-zA-Z0-9]+", question.lower()) if w not in _STOPWORDS and len(w) > 1]
     if not q_words:
         return matches
 
-    def combined(m: dict) -> float:
-        overlap = len(q_words & _keywords(m.get("text", "")))
-        keyword_boost = min(overlap / max(len(q_words), 1), 1.0) * 0.15
-        return m["score"] + keyword_boost
+    corpus_texts = [m.get("text", "") for m in matches]
+    bm25 = BM25Scorer(corpus_texts)
 
-    return sorted(matches, key=combined, reverse=True)
+    bm25_scores = [bm25.score(q_words, idx) for idx in range(len(matches))]
+    max_bm25 = max(bm25_scores) if bm25_scores and max(bm25_scores) > 0 else 1.0
+
+    bm25_ranked_indices = sorted(range(len(matches)), key=lambda i: bm25_scores[i], reverse=True)
+    bm25_ranks = {idx: rank for rank, idx in enumerate(bm25_ranked_indices)}
+    dense_ranks = {idx: rank for rank, idx in enumerate(range(len(matches)))}
+
+    rrf_k = 60.0
+    for idx, match in enumerate(matches):
+        dense_rank = dense_ranks[idx]
+        bm25_rank = bm25_ranks[idx]
+        rrf_score = (1.0 / (rrf_k + dense_rank + 1.0)) + (1.0 / (rrf_k + bm25_rank + 1.0))
+
+        normalized_bm25 = bm25_scores[idx] / max_bm25 if max_bm25 > 0 else 0.0
+        hybrid_score = (alpha * match["score"]) + ((1.0 - alpha) * normalized_bm25)
+
+        match["bm25_score"] = round(normalized_bm25, 4)
+        match["rrf_score"] = round(rrf_score, 5)
+        match["hybrid_combined_score"] = round(hybrid_score, 4)
+
+    return sorted(matches, key=lambda m: m.get("hybrid_combined_score", m["score"]), reverse=True)
 
 
 def _diversify_by_document(matches: list[dict], top_k: int, max_per_document: int = 2) -> list[dict]:
@@ -159,43 +228,3 @@ def retrieve_relevant_chunks(
 
 
 
-
-
-
-# """
-# Retriever: wraps VectorStoreService.similarity_search with the configurable
-# relevance threshold (RAG_MIN_SCORE). This is the safeguard that stops the
-# chatbot from confidently answering off irrelevant chunks.
-# """
-# from app.core.config import settings
-# from app.services.vector_service import VectorStoreService
-
-
-# def build_search_query(question: str, history: list[dict]) -> str:
-#     """
-#     Short follow-up questions ("lowest one?", "what about hostel?") have
-#     almost no semantic content on their own, so embedding them alone often
-#     fails to match anything relevant. Prepending the last user turn(s) gives
-#     the embedding enough context to find the right chunks, while the LLM
-#     prompt itself still receives the question exactly as the student typed it.
-#     """
-#     if not history:
-#         return question
-
-#     recent_user_turns = [h["content"] for h in history if h["role"] == "USER"][-2:]
-#     if not recent_user_turns:
-#         return question
-
-#     return " ".join(recent_user_turns + [question])
-
-
-# def retrieve_relevant_chunks(vector_service: VectorStoreService, question: str, history: list[dict] | None = None) -> list[dict]:
-#     search_query = build_search_query(question, history or [])
-#     raw_matches = vector_service.similarity_search(search_query, top_k=settings.RAG_TOP_K)
-
-#     # NOTE: RAG_MIN_SCORE=0.70 is a starting point, not a universal constant -
-#     # it should be tuned against real college documents and real student
-#     # questions during testing. Cosine similarity behaves differently across
-#     # embedding models, so re-tune this if EMBEDDING_MODEL changes.
-#     relevant = [m for m in raw_matches if m["score"] >= settings.RAG_MIN_SCORE]
-#     return relevant

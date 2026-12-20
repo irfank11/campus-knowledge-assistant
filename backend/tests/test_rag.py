@@ -32,7 +32,8 @@ def test_answer_found_within_relevant_context():
     assert "75%" in result["answer"]
     assert len(result["sources"]) == 1
     assert result["sources"][0]["document_title"] == "Examination Rules"
-    mock_llm.invoke.assert_called_once()
+    # LLM is invoked for query rewriting, then for grounded answer generation
+    assert mock_llm.invoke.call_count == 2
 
 
 def test_no_relevant_context_returns_not_found_message():
@@ -43,7 +44,8 @@ def test_no_relevant_context_returns_not_found_message():
 
     assert "couldn't find this information" in result["answer"]
     assert result["sources"] == []
-    mock_llm.invoke.assert_not_called()
+    # Invoked only once for query rewriting; generation is skipped due to lack of context
+    assert mock_llm.invoke.call_count == 1
 
 
 def test_low_similarity_matches_are_filtered_out():
@@ -63,4 +65,5 @@ def test_low_similarity_matches_are_filtered_out():
     result = service.answer_question("What is the hostel menu?", history=[])
 
     assert "couldn't find this information" in result["answer"]
-    mock_llm.invoke.assert_not_called()
+    # Invoked only once for query rewriting; generation is skipped
+    assert mock_llm.invoke.call_count == 1

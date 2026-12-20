@@ -23,6 +23,7 @@ def get_embedding_model() -> GoogleGenerativeAIEmbeddings:
     return GoogleGenerativeAIEmbeddings(
         model=settings.EMBEDDING_MODEL,
         google_api_key=settings.GEMINI_API_KEY,
+        transport="rest",
     )
 
 

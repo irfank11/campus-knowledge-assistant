@@ -7,13 +7,15 @@ from app.core.dependencies import get_current_user, require_admin
 from app.db.database import SessionLocal, get_db
 from app.models.document import Document, DocumentCategory, DocumentStatus
 from app.models.user import User
+from app.rag.ocr import get_ocr_status
 from app.schemas.document import DocumentCreateForm, DocumentPublic, DocumentStats
 from app.services.document_service import create_document_record, delete_document, process_document
+from app.utils.file_utils import get_media_type
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 
-@router.post("", response_model=DocumentPublic, status_code=201, summary="Upload a college PDF (admin only)")
+@router.post("", response_model=DocumentPublic, status_code=201, summary="Upload a college document or image (admin only)")
 async def upload_document(
     background_tasks: BackgroundTasks,
     title: str = Form(...),
@@ -39,8 +41,20 @@ async def upload_document(
 
 
 @router.get("", response_model=list[DocumentPublic], summary="List all documents (admin only)")
-def list_documents(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
-    return db.query(Document).order_by(Document.created_at.desc()).all()
+# def list_documents(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+#     return db.query(Document).order_by(Document.created_at.desc()).all()
+
+@router.get("", response_model=list[DocumentPublic], summary="List available documents")
+def list_documents(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    return (
+        db.query(Document)
+        .filter(Document.status == DocumentStatus.PROCESSED)
+        .order_by(Document.created_at.desc())
+        .all()
+    )
 
 
 @router.get("/stats", response_model=DocumentStats, summary="Document processing statistics (admin only)")
@@ -55,6 +69,11 @@ def document_stats(db: Session = Depends(get_db), admin: User = Depends(require_
     )
 
 
+@router.get("/ocr-status", summary="Check available OCR engines (admin only)")
+def ocr_status(admin: User = Depends(require_admin)):
+    return get_ocr_status()
+
+
 @router.get("/{document_id}", response_model=DocumentPublic, summary="Get a single document (any logged-in user)")
 def get_document(document_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     document = db.get(Document, document_id)
@@ -62,17 +81,19 @@ def get_document(document_id: int, db: Session = Depends(get_db), current_user: 
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Document not found")
     return document
 
-@router.get("/{document_id}/file", summary="Download/preview the original PDF (any logged-in user)")
+@router.get("/{document_id}/file", summary="Download/preview the original document or image (any logged-in user)")
 def get_document_file(document_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Document not found")
     if not document.file_path or not os.path.exists(document.file_path):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="The original file is no longer available on disk")
+    media_type = get_media_type(document.file_path or document.original_file_name)
     return FileResponse(
         document.file_path,
-        media_type="application/pdf",
+        media_type=media_type,
         filename=document.original_file_name,
+        content_disposition_type="inline",
     )
     
 @router.delete("/{document_id}", status_code=204, summary="Delete a document and its vectors (admin only)")

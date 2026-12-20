@@ -6,6 +6,7 @@ Nothing here should ever contain a real secret - defaults are for local
 development readability only.
 """
 from functools import lru_cache
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +20,21 @@ class Settings(BaseSettings):
 
     # --- Database ---
     DATABASE_URL: str = "mysql+pymysql://campus_user:campus_pass@localhost:3306/campus_knowledge"
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, v: str) -> str:
+        # Deployment fix (20 Dec 2026): Render Postgres hands out URLs as
+        # postgres://... — SQLAlchemy would then default to the psycopg2
+        # driver, which is NOT installed (this project uses psycopg 3).
+        # Rewrite to the explicit psycopg3 driver so the same DATABASE_URL
+        # works on Render and locally. MySQL URLs are left untouched.
+        if isinstance(v, str):
+            if v.startswith("postgres://"):
+                return "postgresql+psycopg://" + v[len("postgres://"):]
+            if v.startswith("postgresql://"):
+                return "postgresql+psycopg://" + v[len("postgresql://"):]
+        return v
 
     # --- Auth ---
     JWT_SECRET_KEY: str = "dev-secret-change-me"
@@ -41,6 +57,14 @@ class Settings(BaseSettings):
     # --- File storage ---
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_SIZE_MB: int = 25
+
+    # --- OCR (scanned PDFs & images) ---
+    OCR_ENABLED: bool = True
+    OCR_ENGINE: str = "auto"  # "auto" | "pymupdf" | "tesseract" | "gemini"
+    OCR_LANGUAGE: str = "eng"
+    OCR_DPI: int = 300
+    OCR_MIN_TEXT_CHARS: int = 15
+    OCR_USE_GEMINI_FALLBACK: bool = True
 
     # --- RAG tuning ---
     RAG_TOP_K: int = 5

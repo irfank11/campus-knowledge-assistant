@@ -1,4 +1,5 @@
 import {
+  ChevronRight,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -10,7 +11,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useNavigate, useParams } from 'react-router-dom'
 import { chatApi } from '../api/endpoints'
 import { useAuth } from '../context/AuthContext'
@@ -24,6 +25,31 @@ export default function StudentLayout() {
   const { conversationId } = useParams()
   const [conversations, setConversations] = useState([])
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [isHovered, setIsHovered] = useState(false)
+  const hoverTimeoutRef = useRef(null)
+
+  function handleMouseEnter() {
+    if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current)
+    setIsHovered(true)
+  }
+
+  function handleMouseLeave() {
+    hoverTimeoutRef.current = setTimeout(() => {
+      setIsHovered(false)
+    }, 250)
+  }
+
+  function closeAll() {
+    if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current)
+    setIsHovered(false)
+    setMobileOpen(false)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current)
+    }
+  }, [])
 
   async function loadConversations() {
     const res = await chatApi.listConversations()
@@ -34,15 +60,11 @@ export default function StudentLayout() {
     loadConversations()
   }, [conversationId])
 
-  function closeMobile() {
-    setMobileOpen(false)
-  }
-
   async function handleNewChat() {
     const res = await chatApi.createConversation(null)
     setConversations((prev) => [res.data, ...prev])
     navigate(`/chat/${res.data.id}`)
-    closeMobile()
+    closeAll()
   }
 
   async function handleDelete(id, e) {
@@ -58,6 +80,33 @@ export default function StudentLayout() {
 
   return (
     <div className="app-shell">
+      {/* Left border indicator rail & peek pull-tab */}
+      <div
+        className="sidebar-edge-rail"
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
+        <div className="sidebar-rail-accent" />
+        <button
+          className="sidebar-peek-tab"
+          onClick={() => setIsHovered((prev) => !prev)}
+          aria-label="Expand menu"
+          title="Hover or click to open menu"
+        >
+          <ChevronRight size={14} />
+        </button>
+      </div>
+      <button
+        className="corner-menu-trigger"
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onClick={() => setIsHovered((prev) => !prev)}
+        aria-label="Toggle menu"
+        title="Menu (hover or click)"
+      >
+        <Menu size={18} />
+      </button>
+
       <div className="mobile-topbar">
         <button className="icon-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
           <Menu size={20} />
@@ -71,13 +120,22 @@ export default function StudentLayout() {
         </button>
       </div>
 
-      <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={closeMobile} />
+      <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={closeAll} />
 
-      <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
+      <aside
+        className={`sidebar ${mobileOpen ? 'open' : ''} ${isHovered ? 'hover-expanded' : ''}`}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
         <div className="sidebar-brand">
           <Logo size={24} />
           Campus Assistant
-          <button className="icon-btn" style={{ marginLeft: 'auto', display: mobileOpen ? 'flex' : 'none' }} onClick={closeMobile}>
+          <button
+            className="icon-btn"
+            style={{ marginLeft: 'auto' }}
+            onClick={closeAll}
+            aria-label="Close menu"
+          >
             <X size={18} />
           </button>
         </div>
@@ -86,16 +144,16 @@ export default function StudentLayout() {
           <MessageSquarePlus size={17} />
           New Chat
         </button>
-        <NavLink to="/dashboard" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeMobile}>
+        <NavLink to="/dashboard" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeAll}>
           <LayoutDashboard size={17} />
           Dashboard
         </NavLink>
-        <NavLink to="/profile" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeMobile}>
+        <NavLink to="/profile" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeAll}>
           <UserIcon size={17} />
           Profile
         </NavLink>
         {user?.role === 'ADMIN' && (
-          <NavLink to="/admin" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeMobile}>
+          <NavLink to="/admin" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeAll}>
             <Shield size={17} />
             Admin Panel
           </NavLink>
@@ -111,7 +169,7 @@ export default function StudentLayout() {
               key={c.id}
               to={`/chat/${c.id}`}
               className={({ isActive }) => `conversation-item ${isActive ? 'active' : ''}`}
-              onClick={closeMobile}
+              onClick={closeAll}
             >
               <span className="conversation-title">{c.title}</span>
               <button className="icon-btn" onClick={(e) => handleDelete(c.id, e)} title="Delete conversation">

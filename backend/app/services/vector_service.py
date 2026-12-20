@@ -39,9 +39,9 @@ class VectorStoreService:
 
     def add_document_chunks(self, document_id: int, document_title: str, category: str,
                              department: str | None, academic_year: str | None,
-                             chunks: list[dict]) -> int:
+                             chunks: list[dict], source_type: str = "pdf") -> int:
         """
-        chunks: list of {"chunk_index": int, "page_number": int|None, "text": str}
+        chunks: list of {"chunk_index": int, "page_number": int|None, "text": str, "is_ocr": bool}
         Returns number of vectors upserted.
         """
         if not chunks:
@@ -61,7 +61,8 @@ class VectorStoreService:
                 "academic_year": academic_year or "",
                 "page_number": chunk["page_number"] or 0,
                 "chunk_index": chunk["chunk_index"],
-                "source_type": "pdf",
+                "source_type": source_type,
+                "is_ocr": bool(chunk.get("is_ocr", False)),
                 # Storing chunk text in metadata simplifies retrieval (no second DB
                 # round-trip needed) and keeps individual vector payloads small
                 # since chunks are capped at CHUNK_SIZE characters.
@@ -99,12 +100,15 @@ class VectorStoreService:
         matches = []
         for match in result.get("matches", []):
             metadata = match.get("metadata", {})
+            raw_doc_id = metadata.get("document_id")
+            raw_page_num = metadata.get("page_number")
+            raw_chunk_idx = metadata.get("chunk_index")
             matches.append({
                 "score": match.get("score", 0.0),
-                "document_id": metadata.get("document_id"),
+                "document_id": int(raw_doc_id) if raw_doc_id is not None else None,
                 "document_title": metadata.get("document_title"),
-                "page_number": metadata.get("page_number"),
-                "chunk_index": metadata.get("chunk_index"),
+                "page_number": int(raw_page_num) if raw_page_num is not None else None,
+                "chunk_index": int(raw_chunk_idx) if raw_chunk_idx is not None else None,
                 "text": metadata.get("text", ""),
             })
         return matches

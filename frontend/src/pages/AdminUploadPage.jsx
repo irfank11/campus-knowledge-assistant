@@ -1,5 +1,5 @@
-import { CheckCircle2, FileUp, UploadCloud } from 'lucide-react'
-import { useState } from 'react'
+import { CheckCircle2, FileUp, Image as ImageIcon, ScanText, UploadCloud } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { documentApi } from '../api/endpoints'
 
@@ -14,6 +14,23 @@ const CATEGORIES = [
   'GENERAL',
 ]
 
+const ACCEPTED_FILE_TYPES =
+  '.pdf,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,application/pdf,image/jpeg,image/png,image/webp,image/bmp,image/tiff'
+
+const ALLOWED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff']
+
+function getFileExtension(name = '') {
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 ? name.slice(dot).toLowerCase() : ''
+}
+
+function isImageFile(file) {
+  if (!file) return false
+  if (file.type?.startsWith('image/')) return true
+  const ext = getFileExtension(file.name)
+  return ext !== '.pdf' && ALLOWED_EXTENSIONS.includes(ext)
+}
+
 export default function AdminUploadPage() {
   const navigate = useNavigate()
   const [title, setTitle] = useState('')
@@ -22,15 +39,51 @@ export default function AdminUploadPage() {
   const [department, setDepartment] = useState('')
   const [academicYear, setAcademicYear] = useState('')
   const [file, setFile] = useState(null)
+  const [previewUrl, setPreviewUrl] = useState(null)
+  const [ocrStatus, setOcrStatus] = useState(null)
   const [error, setError] = useState('')
   const [uploading, setUploading] = useState(false)
   const [success, setSuccess] = useState(false)
+
+  useEffect(() => {
+    documentApi
+      .ocrStatus()
+      .then((res) => setOcrStatus(res.data))
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!file || !isImageFile(file)) {
+      setPreviewUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(file)
+    setPreviewUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+
+  function handleFileChange(e) {
+    const selected = e.target.files?.[0]
+    if (!selected) {
+      setFile(null)
+      return
+    }
+    const ext = getFileExtension(selected.name)
+    if (!ALLOWED_EXTENSIONS.includes(ext)) {
+      setError('Unsupported file format. Choose a PDF, JPG, JPEG, PNG, WEBP, BMP, or TIFF file.')
+      setFile(null)
+      e.target.value = ''
+      return
+    }
+    setError('')
+    setFile(selected)
+  }
 
   async function handleSubmit(e) {
     e.preventDefault()
     setError('')
     if (!file) {
-      setError('Please choose a PDF file')
+      setError('Please choose a PDF or image file')
       return
     }
 
@@ -53,6 +106,20 @@ export default function AdminUploadPage() {
       setUploading(false)
     }
   }
+
+  const selectedIsImage = isImageFile(file)
+  const ocrEngineLabel =
+    ocrStatus?.active_engine === 'pymupdf'
+      ? 'PyMuPDF + Tesseract OCR'
+      : ocrStatus?.active_engine === 'tesseract'
+        ? 'Tesseract OCR'
+        : ocrStatus?.active_engine === 'gemini'
+          ? 'Gemini Vision OCR'
+          : ocrStatus?.active_engine === 'disabled'
+            ? 'Disabled'
+            : ocrStatus
+              ? 'Not configured'
+              : null
 
   return (
     <>
@@ -88,9 +155,9 @@ export default function AdminUploadPage() {
             <input placeholder="2025-26" value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} />
           </div>
           <div className="form-group">
-            <label>PDF File</label>
+            <label>Document or Image File</label>
             <label
-              htmlFor="pdf-upload"
+              htmlFor="document-upload"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -105,17 +172,53 @@ export default function AdminUploadPage() {
                 color: file ? 'var(--text)' : 'var(--muted-text)',
               }}
             >
-              <FileUp size={18} style={{ flexShrink: 0 }} />
-              {file ? file.name : 'Click to choose a PDF file'}
+              {selectedIsImage ? (
+                <ImageIcon size={18} style={{ flexShrink: 0 }} />
+              ) : (
+                <FileUp size={18} style={{ flexShrink: 0 }} />
+              )}
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {file ? file.name : 'Click to choose a PDF, scanned PDF, JPG, PNG, WEBP, BMP, or TIFF'}
+              </span>
             </label>
             <input
-              id="pdf-upload"
+              id="document-upload"
               type="file"
-              accept="application/pdf"
-              onChange={(e) => setFile(e.target.files[0])}
+              accept={ACCEPTED_FILE_TYPES}
+              onChange={handleFileChange}
               required
               style={{ display: 'none' }}
             />
+            <div
+              className="helper-text"
+              style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12 }}
+            >
+              <ScanText size={14} style={{ flexShrink: 0 }} />
+              <span>
+                Scanned PDFs and images are processed automatically with OCR
+                {ocrEngineLabel ? ` (active engine: ${ocrEngineLabel})` : ''}.
+              </span>
+            </div>
+            {previewUrl && (
+              <div
+                style={{
+                  marginTop: 10,
+                  borderRadius: 8,
+                  overflow: 'hidden',
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface-alt)',
+                  maxHeight: 200,
+                  display: 'flex',
+                  justifyContent: 'center',
+                }}
+              >
+                <img
+                  src={previewUrl}
+                  alt="Selected document preview"
+                  style={{ maxWidth: '100%', maxHeight: 200, objectFit: 'contain' }}
+                />
+              </div>
+            )}
           </div>
 
           {error && <div className="error-text" style={{ marginBottom: 14 }}>{error}</div>}
@@ -134,7 +237,7 @@ export default function AdminUploadPage() {
               }}
             >
               <CheckCircle2 size={15} />
-              Uploaded. Processing has started in the background.
+              Uploaded. Processing (including OCR if needed) has started in the background.
             </div>
           )}
 

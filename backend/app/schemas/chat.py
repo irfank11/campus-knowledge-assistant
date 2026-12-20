@@ -57,7 +57,8 @@ class FeedbackPublic(BaseModel):
 
 
 class ConversationDetail(ConversationPublic):
-    messages: list[MessagePublic] = []
+    # messages: list[MessagePublic] = []
+    messages: list[MessagePublic] = Field(default_factory=list)
 
 
 class ChatAnswerResponse(BaseModel):

@@ -5,25 +5,26 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.models.document import Document, DocumentStatus
-from app.rag.ingestion import PdfExtractionError, process_pdf
+from app.rag.ingestion import DocumentExtractionError, process_document_file
 from app.schemas.document import DocumentCreateForm
 from app.services.vector_service import VectorStoreService, get_vector_service
-from app.utils.file_utils import safe_filename, save_upload, validate_pdf_upload
+from app.utils.file_utils import is_image_file, safe_filename, save_upload, validate_document_upload
 
 logger = logging.getLogger("campus_assistant.documents")
 
 
 def create_document_record(db: Session, form: DocumentCreateForm, file: UploadFile,
                             content: bytes, uploader_id: int) -> Document:
-    validate_pdf_upload(file, content)
+    validate_document_upload(file, content)
 
-    filename = safe_filename(file.filename or "upload.pdf")
+    original_name = file.filename or "upload.pdf"
+    filename = safe_filename(original_name)
     file_path = save_upload(content, filename)
 
     document = Document(
         title=form.title,
         file_name=filename,
-        original_file_name=file.filename or "upload.pdf",
+        original_file_name=original_name,
         description=form.description,
         category=form.category,
         department=form.department,
@@ -56,24 +57,38 @@ def process_document(document_id: int, db_session_factory) -> None:
         logger.info("Started processing document %s (%s)", document.id, document.title)
 
         try:
-            pages, chunks = process_pdf(document.file_path)
-        except PdfExtractionError as exc:
+            pages, chunks = process_document_file(document.file_path)
+        except DocumentExtractionError as exc:
             document.status = DocumentStatus.FAILED
             document.processing_error = str(exc)
             db.commit()
             logger.warning("Document %s failed extraction: %s", document.id, exc)
             return
-        except Exception as exc:
+        except Exception:
             document.status = DocumentStatus.FAILED
             document.processing_error = "Unexpected error during text extraction."
             db.commit()
             logger.exception("Document %s failed extraction unexpectedly", document.id)
             return
 
+        ocr_pages = sum(1 for p in pages if p.is_ocr)
+        if is_image_file(document.file_path or document.original_file_name):
+            source_type = "image"
+        elif ocr_pages > 0:
+            source_type = "scanned_pdf"
+        else:
+            source_type = "pdf"
+
         try:
             vector_service: VectorStoreService = get_vector_service()
             chunk_dicts = [
-                {"chunk_index": c.chunk_index, "page_number": c.page_number, "text": c.text} for c in chunks
+                {
+                    "chunk_index": c.chunk_index,
+                    "page_number": c.page_number,
+                    "text": c.text,
+                    "is_ocr": c.is_ocr,
+                }
+                for c in chunks
             ]
             vector_count = vector_service.add_document_chunks(
                 document_id=document.id,
@@ -82,6 +97,7 @@ def process_document(document_id: int, db_session_factory) -> None:
                 department=document.department,
                 academic_year=document.academic_year,
                 chunks=chunk_dicts,
+                source_type=source_type,
             )
         except Exception:
             document.status = DocumentStatus.FAILED
@@ -95,7 +111,14 @@ def process_document(document_id: int, db_session_factory) -> None:
         document.chunk_count = vector_count
         document.processing_error = None
         db.commit()
-        logger.info("Finished processing document %s: %s pages, %s chunks", document.id, len(pages), vector_count)
+        logger.info(
+            "Finished processing document %s (%s): %s pages (%s OCR), %s chunks",
+            document.id,
+            source_type,
+            len(pages),
+            ocr_pages,
+            vector_count,
+        )
     finally:
         db.close()
 

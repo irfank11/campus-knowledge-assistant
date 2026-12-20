@@ -1,6 +1,7 @@
-import { AlertCircle, CheckCircle2, Clock, Eye, FileX2, RefreshCw, Search, Trash2, X } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Clock, Eye, FileX2, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { documentApi } from '../api/endpoints'
+import DocumentPreviewModal from '../components/DocumentPreviewModal'
 
 const STATUS_ICON = {
   PROCESSED: <CheckCircle2 size={12} />,
@@ -72,10 +73,11 @@ export default function AdminDocumentsPage() {
   async function handleView(doc) {
     setBusyId(doc.id)
     try {
-      const url = await documentApi.fetchFileObjectUrl(doc.id)
-      setPreview({ title: doc.title, url })
+      const { url, mimeType } = await documentApi.fetchFilePreview(doc.id)
+      setPreview({ title: doc.title, url, mimeType })
     } catch (err) {
-      alert(err.response?.data?.detail || 'Failed to load document preview')
+      const message = await documentApi.extractBlobError(err, 'Failed to load document preview')
+      alert(message)
     } finally {
       setBusyId(null)
     }
@@ -170,52 +172,7 @@ export default function AdminDocumentsPage() {
         </div>
       </div>
 
-      {preview && (
-        <div
-          onClick={closePreview}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.55)',
-            zIndex: 100,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 24,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: 'var(--surface)',
-              borderRadius: 14,
-              width: '100%',
-              maxWidth: 860,
-              height: '85vh',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxShadow: 'var(--shadow-lg)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '14px 18px',
-                borderBottom: '1px solid var(--border)',
-              }}
-            >
-              <div style={{ fontWeight: 700, fontSize: 14.5 }}>{preview.title}</div>
-              <button className="icon-btn" onClick={closePreview} aria-label="Close preview">
-                <X size={18} />
-              </button>
-            </div>
-            <iframe src={preview.url} title={preview.title} style={{ flex: 1, border: 'none' }} />
-          </div>
-        </div>
-      )}
+      <DocumentPreviewModal preview={preview} onClose={closePreview} />
     </>
   )
 }

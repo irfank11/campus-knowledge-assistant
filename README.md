@@ -9,8 +9,8 @@ An AI-powered Retrieval-Augmented Generation (RAG) chatbot that answers student 
 ## 1. Features
 
 - Student login/registration, JWT authentication, role-based access (STUDENT / ADMIN, extensible to FACULTY)
-- Admin PDF upload with metadata (title, category, department, academic year)
-- Background document processing: text extraction → cleaning → chunking → embeddings → Pinecone storage
+- Admin document upload (PDF, scanned PDF, JPG, JPEG, PNG, WEBP, BMP, TIFF) with metadata (title, category, department, academic year)
+- Background document processing: text extraction (with automatic OCR for scanned PDFs and images via Tesseract / Gemini Vision fallback) → cleaning → chunking → embeddings → Pinecone storage
 - RAG chat: question → retrieval (with relevance threshold) → grounded LLM answer → source citations (document + page)
 - Persistent conversations per student, with limited recent-history context for follow-up questions
 - Admin dashboard: processing stats, reprocess, delete (with vector cleanup)
@@ -177,7 +177,7 @@ Creates `admin@example.com` (ADMIN) and `student@example.com` (STUDENT). **Devel
 | `pymupdf`/`PyMuPDFb` install fails ("no matching distribution") | Some `pymupdf` versions lack a prebuilt binary for older macOS — pin to a version confirmed to have one, e.g. `pymupdf==1.25.5` |
 | `SSLCertVerificationError` on macOS when a Python script makes an HTTPS request | Python.org's installer doesn't wire up macOS's system certificate store — run `open "/Applications/Python 3.1x/Install Certificates.command"` once |
 | `Can't connect to MySQL server` | MySQL not running, or `DATABASE_URL` credentials wrong |
-| Document stuck on `FAILED` | Check `processing_error` field — usually a scanned/image-only PDF with no extractable text (OCR is out of scope) |
+| Document stuck on `FAILED` | Check `processing_error` field — for scanned PDFs or images, verify OCR availability via `GET /api/documents/ocr-status` (install `tesseract` + `Pillow`/`pytesseract` for offline OCR, or ensure `GEMINI_API_KEY` is configured for automatic Gemini Vision OCR fallback) |
 | Chatbot always says "couldn't find this information" | `RAG_MIN_SCORE` may be too high for your documents/questions — tune it down and re-test |
 | `404 ... model is not found` from Gemini | Google deprecates/shuts down Gemini model IDs frequently (e.g. `text-embedding-004` and `gemini-1.5-flash` were both fully retired in 2026). This project defaults to `LLM_MODEL=gemini-flash-latest` (an alias Google keeps pointed at their current stable Flash model) and `EMBEDDING_MODEL=models/gemini-embedding-001` to reduce how often this breaks — if it still 404s, check `https://ai.google.dev/gemini-api/docs/models` for current model names |
 | Pinecone `401 Unauthorized: Invalid API key` | Re-copy the key from the Pinecone dashboard using the copy icon (manual selection often truncates it); make sure there's no trailing space/quotes in `.env` |
@@ -197,7 +197,7 @@ Tests use an in-memory SQLite database and mock the Pinecone/Gemini calls — no
 ## 19. Future improvements
 
 - FACULTY role
-- DOCX/PPTX support, OCR for scanned PDFs
+- DOCX/PPTX support
 - Object storage (S3-compatible) instead of local `uploads/`
 - Rate limiting
 - Streaming LLM responses in the chat UI

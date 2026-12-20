@@ -1,5 +1,5 @@
-import { FileText, LayoutGrid, LogOut, Menu, Moon, ShieldPlus, Sun, UploadCloud, Users, X } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronRight, FileText, LayoutGrid, LogOut, Menu, Moon, ShieldPlus, Sun, UploadCloud, Users, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
@@ -9,15 +9,63 @@ export default function AdminLayout() {
   const { user, logout } = useAuth()
   const { theme, toggleTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [isHovered, setIsHovered] = useState(false)
+  const hoverTimeoutRef = useRef(null)
 
-  function closeMobile() {
+  function handleMouseEnter() {
+    if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current)
+    setIsHovered(true)
+  }
+
+  function handleMouseLeave() {
+    hoverTimeoutRef.current = setTimeout(() => {
+      setIsHovered(false)
+    }, 250)
+  }
+
+  function closeAll() {
+    if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current)
+    setIsHovered(false)
     setMobileOpen(false)
   }
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimeoutRef.current) clearTimeout(hoverTimeoutRef.current)
+    }
+  }, [])
 
   const initials = (user?.name || '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
 
   return (
     <div className="app-shell">
+      {/* Left border indicator rail & peek pull-tab */}
+      <div
+        className="sidebar-edge-rail"
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
+        <div className="sidebar-rail-accent" />
+        <button
+          className="sidebar-peek-tab"
+          onClick={() => setIsHovered((prev) => !prev)}
+          aria-label="Expand menu"
+          title="Hover or click to open menu"
+        >
+          <ChevronRight size={14} />
+        </button>
+      </div>
+      <button
+        className="corner-menu-trigger"
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onClick={() => setIsHovered((prev) => !prev)}
+        aria-label="Toggle menu"
+        title="Menu (hover or click)"
+      >
+        <Menu size={18} />
+      </button>
+
       <div className="mobile-topbar">
         <button className="icon-btn" onClick={() => setMobileOpen(true)} aria-label="Open menu">
           <Menu size={20} />
@@ -31,34 +79,43 @@ export default function AdminLayout() {
         </button>
       </div>
 
-      <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={closeMobile} />
+      <div className={`sidebar-overlay ${mobileOpen ? 'open' : ''}`} onClick={closeAll} />
 
-      <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
+      <aside
+        className={`sidebar ${mobileOpen ? 'open' : ''} ${isHovered ? 'hover-expanded' : ''}`}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
         <div className="sidebar-brand">
           <Logo size={24} />
           Admin · Campus Assistant
-          <button className="icon-btn" style={{ marginLeft: 'auto', display: mobileOpen ? 'flex' : 'none' }} onClick={closeMobile}>
+          <button
+            className="icon-btn"
+            style={{ marginLeft: 'auto' }}
+            onClick={closeAll}
+            aria-label="Close menu"
+          >
             <X size={18} />
           </button>
         </div>
 
-        <NavLink to="/admin" end className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeMobile}>
+        <NavLink to="/admin" end className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeAll}>
           <LayoutGrid size={17} />
           Overview
         </NavLink>
-        <NavLink to="/admin/documents" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeMobile}>
+        <NavLink to="/admin/documents" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeAll}>
           <FileText size={17} />
           Documents
         </NavLink>
-        <NavLink to="/admin/documents/upload" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeMobile}>
+        <NavLink to="/admin/documents/upload" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeAll}>
           <UploadCloud size={17} />
           Upload Document
         </NavLink>
-        <NavLink to="/admin/manage-admins" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeMobile}>
+        <NavLink to="/admin/manage-admins" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} onClick={closeAll}>
           <ShieldPlus size={17} />
           Manage Admins
         </NavLink>
-        <NavLink to="/dashboard" className="sidebar-link" onClick={closeMobile}>
+        <NavLink to="/dashboard" className="sidebar-link" onClick={closeAll}>
           <Users size={17} />
           Student View
         </NavLink>

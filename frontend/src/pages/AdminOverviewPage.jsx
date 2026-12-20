@@ -32,8 +32,10 @@ export default function AdminOverviewPage() {
           ))}
         </div>
         <p className="helper-text">
-          Upload new PDFs from the "Upload Document" page. Documents are processed automatically:
-          text is extracted, split into chunks, embedded, and stored for retrieval.
+          Upload new PDFs, scanned PDFs, or images (JPG, PNG, WEBP, BMP, TIFF) from the
+          &quot;Upload Document&quot; page. Documents are processed automatically: text is
+          extracted (with OCR for scans and images), split into chunks, embedded, and stored
+          for retrieval.
         </p>
       </div>
     </>
