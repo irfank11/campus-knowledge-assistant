@@ -76,6 +76,13 @@ class Settings(BaseSettings):
     # --- CORS ---
     FRONTEND_URL: str = "http://localhost:5173"
 
+    # --- First admin ---
+    # Email of the user to promote to ADMIN on startup, if that account
+    # already exists (registered via the site). Only this one email is
+    # ever promoted, and only an existing account — it never creates
+    # an account or changes a password. Set in the Render dashboard.
+    ADMIN_EMAIL: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

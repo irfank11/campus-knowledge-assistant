@@ -60,6 +60,30 @@ app.include_router(users.router)
 @app.on_event("startup")
 def on_startup():
     logger.info("%s starting up in %s mode", settings.APP_NAME, settings.ENVIRONMENT)
+    # First-admin bootstrap: promote the ADMIN_EMAIL account to ADMIN,
+    # if it already exists. Public registration is always STUDENT, and
+    # /register-admin needs an existing admin, so without this there
+    # would be no way to get the first admin.
+    if settings.ADMIN_EMAIL:
+        try:
+            from app.db.database import SessionLocal
+            from app.models.user import User, UserRole
+
+            db = SessionLocal()
+            try:
+                user = db.query(User).filter(User.email == settings.ADMIN_EMAIL).first()
+                if user and user.role != UserRole.ADMIN:
+                    user.role = UserRole.ADMIN
+                    db.commit()
+                    logger.info("Promoted %s to ADMIN", settings.ADMIN_EMAIL)
+                elif user:
+                    logger.info("%s is already ADMIN", settings.ADMIN_EMAIL)
+                else:
+                    logger.info("ADMIN_EMAIL %s has no account yet — register first", settings.ADMIN_EMAIL)
+            finally:
+                db.close()
+        except Exception:
+            logger.exception("Admin bootstrap failed")
 
 
 @app.get("/api/health", tags=["system"], summary="Basic liveness check")
